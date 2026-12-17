@@ -57,13 +57,28 @@ export function currentTerm() {
   return have.length ? have[have.length - 1] : null;
 }
 
+/**
+ * 처음 열었을 때 고를 연도.
+ * 올해 강좌가 아직 남아 있으면 올해, 올해 일정이 모두 끝났으면 다음 해로 넘어갑니다.
+ * (2026년 특강은 9/29에 끝났으므로 지금은 2027년이 기본)
+ */
+function defaultYear(ys) {
+  const now = new Date().getFullYear();
+  const today = C.iso(new Date());
+  const ongoing = S.state.courses.some(
+    (c) => courseYear(c) === now &&
+      (c.sessions || []).some((s) => !s.canceled && s.date >= today)
+  );
+  const want = ongoing ? now : now + 1;
+  return ys.includes(want) ? want : ys[ys.length - 1];
+}
+
 /** 데이터가 처음 도착했을 때 진행 중 기수로 한 번만 고정 */
 function ensureTermFilter() {
   if (termInit || !S.state.courses.length) return;
   termInit = true;
   const ys = allYears();
-  const now = new Date().getFullYear();
-  yearFilter = ys.includes(now) ? now : ys[ys.length - 1];
+  yearFilter = defaultYear(ys);
   calYearSel = yearFilter;
   calYear = yearFilter;
   termFilter = currentTerm();
@@ -1406,7 +1421,9 @@ export function viewWaitlist() {
   const rows = S.state.waitlist
     .filter((w) => {
       const c = S.state.courses.find((x) => x.id === w.courseId);
-      return (!yearFilter || !c || courseYear(c) === yearFilter)
+      // 강좌가 연결되지 않은 대기자는 접수일의 연도로 판단
+      const wy = c ? courseYear(c) : (Number(String(w.registeredAt || "").slice(0, 4)) || null);
+      return (!yearFilter || !wy || wy === yearFilter)
         && (!termFilter || c?.term === termFilter);
     })
     .sort((a, b) => String(a.registeredAt ?? "").localeCompare(String(b.registeredAt ?? "")));
