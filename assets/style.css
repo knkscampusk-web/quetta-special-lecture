@@ -320,6 +320,11 @@ table.mx td.cnt small { display: block; font-weight: 600; font-size: 9px; color:
 .s-none { background: #F1F3F4; color: #78848A; }
 .s-empty { background: transparent; color: var(--muted-l); }
 td.mx-today { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 800; }
+/* 수업계획 일정에서 자동으로 비친 휴가 — 빗금으로 구분 */
+td.mx-auto {
+  background-image: repeating-linear-gradient(135deg,
+    rgba(255,255,255,.55) 0 3px, transparent 3px 7px);
+}
 td.mx-paint { cursor: pointer; }
 td.mx-paint:hover { outline: 2px solid var(--teal); outline-offset: -2px; }
 .brush { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
