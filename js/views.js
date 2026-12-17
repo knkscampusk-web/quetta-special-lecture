@@ -25,7 +25,9 @@ const enrollYear = (e) =>
 
 function allYears() {
   const set = new Set(S.state.courses.map(courseYear).filter(Boolean));
-  set.add(new Date().getFullYear());
+  const now = new Date().getFullYear();
+  set.add(now);
+  set.add(now + 1);          // 강좌가 없어도 다음 해를 미리 준비할 수 있게
   return [...set].sort();
 }
 
@@ -63,6 +65,7 @@ function ensureTermFilter() {
   const now = new Date().getFullYear();
   yearFilter = ys.includes(now) ? now : ys[ys.length - 1];
   calYearSel = yearFilter;
+  calYear = yearFilter;
   termFilter = currentTerm();
 }
 
@@ -101,14 +104,15 @@ const filterBar = (active) => termChips(active);
 function paintYearPicker() {
   const sel = document.querySelector("#yearSel");
   if (!sel) return;
-  const ys = allYears().slice(-2);                 // 최근 2년
+  const ys = allYears().slice(-3);                 // 최근 연도 + 다음 해
   if (yearFilter && !ys.includes(yearFilter)) yearFilter = ys[ys.length - 1];
   sel.innerHTML = ys.map((v) =>
     `<option value="${v}" ${v === yearFilter ? "selected" : ""}>${v}년</option>`).join("");
   sel.onchange = () => {
     yearFilter = Number(sel.value);
     termFilter = currentTerm();
-    calYearSel = yearFilter;                       // 수업일 계산도 함께 이동
+    calYearSel = yearFilter;                       // 수업일 계산
+    calYear = yearFilter;                          // 수업계획·신청일정 달력
     render();
   };
 }
