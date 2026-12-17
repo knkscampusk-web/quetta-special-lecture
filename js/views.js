@@ -1970,9 +1970,62 @@ let calEdits = {};               // 저장 전 임시 변경 { 날짜: 값 | nul
 
 const yearData = (y) => (S.state.calendars || {})[String(y)] || {};
 const storedCells = (y) => yearData(y).cells || {};
+
+/**
+ * 수업계획·신청일정에 등록한 '휴가' 일정을 날짜별 '정기휴가'로 펼칩니다.
+ * 수업일 계산에 자동으로 비치며, 원본은 수업계획 쪽 일정입니다.
+ */
+let vacCache = { y: null, src: null, map: {} };
+/** 휴가로 볼 일정인지 — 분류를 '휴가'로 지정했거나 이름에 '휴가'가 들어간 것만 */
+const isVacation = (ev) =>
+  ev?.date && (ev.cat === "휴가" || /휴가/.test(String(ev.label || "")));
+function vacationCells(y) {
+  const src = S.state.schedule?.[String(y)];
+  if (vacCache.y === y && vacCache.src === src) return vacCache.map;
+  const map = {};
+  const paint = (from, to, label) => {
+    let cur = C.parse(from), guard = 0;
+    while (C.iso(cur) <= to && guard++ < 400) {
+      map[C.iso(cur)] = label || "휴가";
+      cur.setDate(cur.getDate() + 1);
+    }
+  };
+  const list = (src || []).filter(isVacation)
+    .slice().sort((a, b) => a.date.localeCompare(b.date));
+  let open = null;                       // '휴가출발~'처럼 끝이 열린 일정
+  list.forEach((ev) => {
+    if (ev.end && ev.end >= ev.date) {   // 기간으로 입력한 경우
+      paint(ev.date, ev.end, ev.label); open = null; return;
+    }
+    const label = String(ev.label || "");
+    if (open) {                          // '~휴가복귀'로 닫기
+      paint(open.date, ev.date, open.label); open = null;
+      if (/~\s*$/.test(label)) open = ev;
+      return;
+    }
+    if (/~\s*$/.test(label)) { open = ev; return; }
+    paint(ev.date, ev.date, label);
+  });
+  if (open) paint(open.date, open.date, open.label);   // 짝이 없으면 하루만
+  vacCache = { y, src, map };
+  return map;
+}
+/** 직접 칠한 값이 없을 때만 일정의 휴가가 보입니다. */
+const autoVac = (y, date) =>
+  !Object.prototype.hasOwnProperty.call(calEdits, date) &&
+  storedCells(y)[date] == null &&
+  vacationCells(y)[date] != null;
 const cellVal = (y, date) => (
-  Object.prototype.hasOwnProperty.call(calEdits, date) ? calEdits[date] : storedCells(y)[date]
+  Object.prototype.hasOwnProperty.call(calEdits, date)
+    ? calEdits[date]
+    : (storedCells(y)[date] ?? (vacationCells(y)[date] != null ? "정기휴가" : undefined))
 );
+/** 저장된 칸 + 자동 반영된 휴가 + 저장 전 변경을 합친 최종 모습 */
+const mergedCells = (y) => ({
+  ...Object.fromEntries(Object.keys(vacationCells(y)).map((d) => [d, "정기휴가"])),
+  ...storedCells(y),
+  ...calEdits,
+});
 const termClass = (v) => `t${Math.max(TERMS.indexOf(v), 0)}`;
 const valClass = (v) => (!v ? "s-empty" : STATUS_CLASS[v] || termClass(v));
 
@@ -1984,6 +2037,7 @@ export function viewCalc() {
   const today = C.iso(new Date());
   const notes = yearData(y).cellNotes || {};
   const dirty = Object.keys(calEdits).length;
+  const vacDays = Object.keys(vacationCells(y)).length;
 
   const brushBtn = (v, label) => {
     const cls = valClass(v);
@@ -2005,8 +2059,10 @@ export function viewCalc() {
           (counts[v][dow] = counts[v][dow] || []).push(date);
         }
         const note = notes[date];
-        return `<td class="${valClass(v)} ${date === today ? "mx-today" : ""} ${calBrush !== null ? "mx-paint" : ""}"
-          data-d="${date}" title="${C.fmt(date)}${v ? " · " + esc(v) : ""}${note ? " · " + esc(note) : ""}">
+        const auto = autoVac(y, date);
+        return `<td class="${valClass(v)} ${date === today ? "mx-today" : ""} ${calBrush !== null ? "mx-paint" : ""} ${auto ? "mx-auto" : ""}"
+          data-d="${date}" title="${C.fmt(date)}${v ? " · " + esc(v) : ""}${
+            auto ? ` · 수업계획에서 자동 반영 (${esc(vacationCells(y)[date])})` : ""}${note ? " · " + esc(note) : ""}">
           ${+date.slice(5, 7)}/${+date.slice(8, 10)}
           ${note ? `<span class="mx-note">${esc(note.replace(/\s*\d{1,2}:\d{2}.*$/, ""))}</span>` : ""}
         </td>`;
@@ -2038,7 +2094,7 @@ export function viewCalc() {
         ${terms.map((t) => `<th class="${termClass(t)}" rowspan="2">${esc(t)}<br>회차</th>`).join("")}
       </tr><tr>${weeks.map((w) => `<th>${esc(w.short.split(" ")[1])}</th>`).join("")}</tr>`;
 
-    const dates = (kind) => Object.entries({ ...storedCells(y), ...calEdits })
+    const dates = (kind) => Object.entries(mergedCells(y))
       .filter(([d, v]) => v === kind && d >= C.iso(new Date(y, b.from - 1, 1))
         && d <= C.iso(new Date(y, b.to, 0)))
       .map(([d]) => d).sort();
@@ -2067,7 +2123,7 @@ export function viewCalc() {
   <div class="print-title">${y}년 수업일 계산 · 강남대성기숙 QUETTA</div>
   <div class="page-head">
     <div><h1>수업일 계산</h1>
-      <p>주차별 수업 가능일과 모의고사·휴가·휴강을 한눈에 봅니다. 색칠 도구를 고르면 날짜를 직접 지정할 수 있습니다.</p></div>
+      <p>주차별 수업 가능일과 모의고사·휴가·휴강을 한눈에 봅니다. 색칠 도구를 고르면 날짜를 직접 지정할 수 있습니다.${vacDays ? ` <b>수업계획</b>에 등록한 휴가 ${vacDays}일이 정기휴가로 자동 반영되어 있습니다(빗금 표시).` : ""}</p></div>
     <div class="toolbar">
       <button class="btn" id="cal-fee"><i data-lucide="calculator"></i>교습비 계산</button>
       <button class="btn" id="cal-pdf"><i data-lucide="printer"></i>PDF 저장</button>
@@ -2087,10 +2143,18 @@ export function viewCalc() {
       <button class="s-empty ${calBrush === "" ? "on" : ""}" data-brush=""
         style="border:1px dashed var(--line)">지우기</button>
       <span style="flex:1"></span>
-      ${dirty ? `<span class="tag tag-warn">저장 안 됨 ${dirty}칸</span>
-        <button class="btn btn-sm" id="cal-undo">되돌리기</button>
-        <button class="btn btn-sm btn-pri" id="cal-save">저장</button>` : ""}
+      <span class="tag ${dirty ? "tag-warn" : "tag-neutral"}" id="cal-dirty">${
+        dirty ? `저장 안 됨 ${dirty}칸` : "변경 없음"}</span>
+      <button class="btn btn-sm" id="cal-undo" ${dirty ? "" : "disabled"}>되돌리기</button>
+      <button class="btn btn-sm btn-pri" id="cal-save" ${dirty ? "" : "disabled"}>저장</button>
     </div>
+    ${calBrush === null
+      ? `<p class="dim" style="font-size:12px;margin:8px 0 0">
+           색칠할 항목(기수·모의고사·휴가 등)을 먼저 고른 뒤 표의 날짜 칸을 클릭하거나 드래그하세요.
+           칠한 내용은 <b>[저장]</b>을 눌러야 기록됩니다.</p>`
+      : `<p class="dim" style="font-size:12px;margin:8px 0 0">
+           <b>${esc(calBrush === "" ? "지우기" : calBrush)}</b> 선택 중 — 표의 날짜 칸을 클릭하거나 드래그하세요.
+           다 칠한 뒤 <b>[저장]</b>을 꼭 눌러 주세요. 저장하지 않고 새로고침하면 사라집니다.</p>`}
   </div>
 
   <div id="cal-print">${BLOCKS.map(renderBlock).join("")}</div>
@@ -2117,13 +2181,22 @@ export function viewCalc() {
         const date = td.dataset.d;
         calEdits[date] = calBrush === "" ? null : calBrush;
         td.className = `${valClass(calEdits[date])} ${date === C.iso(new Date()) ? "mx-today" : ""} mx-paint`;
-        const tag = host().querySelector(".brush .tag");
-        if (tag) tag.textContent = `저장 안 됨 ${Object.keys(calEdits).length}칸`;
-        else render("calc");
+        const tag = $("#cal-dirty");
+        if (tag) {
+          tag.textContent = `저장 안 됨 ${Object.keys(calEdits).length}칸`;
+          tag.className = "tag tag-warn";
+        }
+        if ($("#cal-save")) $("#cal-save").disabled = false;
+        if ($("#cal-undo")) $("#cal-undo").disabled = false;
       };
       td.addEventListener("mousedown", (e) => { e.preventDefault(); apply(); });
       td.addEventListener("mouseenter", (e) => { if (e.buttons === 1) apply(); });
     });
+  } else {
+    // 보기 전용 상태에서 칸을 눌렀을 때 — 왜 칠해지지 않는지 알려줍니다.
+    host().querySelectorAll("td[data-d]").forEach((td) =>
+      td.addEventListener("mousedown", () =>
+        toast("위에서 색칠할 항목을 먼저 골라 주세요.")));
   }
 
   if ($("#cal-save")) {
@@ -2135,7 +2208,7 @@ export function viewCalc() {
         await S.saveConfig("calendars", {
           [String(y)]: { ...yearData(y), cells: Object.fromEntries(Object.entries(next).sort()) },
         });
-        calEdits = {}; toast("일정을 저장했습니다.");
+        calEdits = {}; toast("일정을 저장했습니다."); render("calc");
       } catch (e) {
         toast("저장하지 못했습니다: " + e.message);
         ev.target.disabled = false; ev.target.textContent = "저장";
@@ -2157,7 +2230,7 @@ export function viewCalc() {
 /** 교습비 계산 */
 function feeDrawer() {
   const y = calYearSel;
-  const cells = { ...storedCells(y), ...calEdits };
+  const cells = mergedCells(y);
   const t0 = TERMS.includes(currentTerm()) ? currentTerm() : TERMS[1];
 
   const d = drawer("교습비 계산", "196원 × 수업시간(분) × 회차", `
